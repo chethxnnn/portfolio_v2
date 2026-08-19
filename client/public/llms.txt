@@ -1,0 +1,26 @@
+# Chethan P - Digital Portfolio & Profile
+
+## Overview
+Chethan P is a versatile Full-Stack Software Engineer, UI/UX Designer, and Digital Content Creator. He specializes in the MERN stack (MongoDB, Express, React, Node.js), AI integrations, and building high-performance web applications.
+
+## Technical Skills
+- **Frontend:** React, Vite, Tailwind CSS, Framer Motion, JavaScript, TypeScript
+- **Backend:** Node.js, Express.js, MongoDB (Atlas), RESTful APIs
+- **Tools & Media:** Video Editing (Premiere Pro, CapCut), UI/UX Design (Figma, Canva), Cinematography
+
+## Featured Projects
+1. **BillDost:** A comprehensive billing and inventory management application.
+2. **MateUp:** A platform designed to help students find compatible roommates safely and securely.
+3. **Interactive Portfolio:** A matrix-themed, highly interactive portfolio featuring a custom-built Content Management System (CMS).
+
+## Digital Media Leadership
+Chethan manages a rapidly growing digital media network, including:
+- **Apna Culturez / Namma Culturez:** A cultural media network celebrating regional heritage (Marwadi and Kannada) through storytelling.
+- **dsatm.confess:** A strictly moderated, anonymous collegiate community platform.
+- **Personal Brand:** Documenting his journey from gaming content creation to software engineering and tech networking across YouTube, X, and LinkedIn.
+
+## Contact & Links
+- **LinkedIn:** https://linkedin.com/in/chethxnnn
+- **X (Twitter):** https://x.com/Chethanxlucky
+- **YouTube:** https://youtube.com/@ChethanLucky
+- **GitHub:** https://github.com/chethxnnn

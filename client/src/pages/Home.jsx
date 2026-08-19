@@ -64,6 +64,7 @@ const MainContent = ({ data }) => {
   return (
     <>
       <ProgressiveNav resumeUrl={data.about?.resumeUrl} />
+      <h1 className="sr-only">Chethan P - Software Engineer, Developer & Creator</h1>
       
       {activeBoot === 'media' && (
         <BootSequence 
