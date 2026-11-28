@@ -292,7 +292,6 @@ export const useMagnetometer = ({ enabled = true } = {}) => {
 
   // iOS explicit sensor permission handler (must run directly inside click/tap)
   const grantPermission = useCallback(async () => {
-    unlockAudio();
     try {
       const requests = [];
       if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
@@ -303,6 +302,7 @@ export const useMagnetometer = ({ enabled = true } = {}) => {
       }
 
       const results = await Promise.all(requests);
+      unlockAudio();
       const granted = results.every((r) => r === 'granted');
 
       if (granted) {

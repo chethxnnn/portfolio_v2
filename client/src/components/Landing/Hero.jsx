@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { useMemo, useRef, useState, useEffect, useCallback } from 'react';
+import { useMemo, useRef, useState, useEffect, useCallback, memo } from 'react';
 import { useMagnetometer } from '../../hooks/useMagnetometer';
 
 const WORDS = [
@@ -87,70 +87,53 @@ const MagnetGlyph = ({ className = 'w-3.5 h-3.5' }) => (
   </svg>
 );
 
-const MarqueeWord = ({ word, registerWord }) => {
-  const physicsRef = useRef(null);
-  const innerRef = useRef(null);
+// Single flat <span> per word with ZERO static will-change so iOS Safari does not allocate hundreds of CALayers
+const MarqueeWord = memo(({ word, registerWord }) => {
+  const wordRef = useRef(null);
 
   useEffect(() => {
     const unregister = registerWord({
-      physicsEl: physicsRef.current,
-      innerEl: innerRef.current,
+      el: wordRef.current,
+      baseTranslateY: word.translateY,
       isOutline: word.isOutline,
       susceptibility: word.susceptibility,
       jitter: word.jitter,
     });
     return unregister;
-  }, [registerWord, word.isOutline, word.susceptibility, word.jitter]);
+  }, [registerWord, word.translateY, word.isOutline, word.susceptibility, word.jitter]);
 
   return (
     <span
-      className="inline-block"
-      style={{ transform: `translateY(${word.translateY})` }}
+      ref={wordRef}
+      className={`inline-block cursor-pointer transition-colors duration-200 ${word.font} ${word.size} ${word.weight} ${word.styleClass}`}
+      style={{
+        ...(word.isOutline ? { WebkitTextStroke: '1.5px rgba(255,255,255,0.7)' } : {}),
+        transform: `translateY(${word.translateY})`,
+      }}
     >
-      <span
-        ref={physicsRef}
-        className="inline-block will-change-transform relative"
-      >
-        <span
-          ref={innerRef}
-          className={`inline-block cursor-pointer transition-colors duration-200 ${word.font} ${word.size} ${word.weight} ${word.styleClass}`}
-          style={word.isOutline ? { WebkitTextStroke: '1.5px rgba(255,255,255,0.7)' } : undefined}
-        >
-          {word.text}
-        </span>
-      </span>
+      {word.text}
     </span>
   );
-};
+});
 
-const MarqueeRow = ({ items, direction, duration, registerTrack, registerWord }) => {
+const MarqueeRow = memo(({ items, direction, duration, registerTrack, registerWord }) => {
   const trackRef = useRef(null);
 
   useEffect(() => {
     const el = trackRef.current;
-    if (!el || typeof el.animate !== 'function') return;
-
-    const keyframes =
-      direction === 'left'
-        ? [{ transform: 'translate3d(0%, 0, 0)' }, { transform: 'translate3d(-50%, 0, 0)' }]
-        : [{ transform: 'translate3d(-50%, 0, 0)' }, { transform: 'translate3d(0%, 0, 0)' }];
-
-    const anim = el.animate(keyframes, {
-      duration: duration * 1000,
-      iterations: Infinity,
-      easing: 'linear',
-    });
-
-    const unregister = registerTrack(anim);
-    return () => {
-      unregister();
-      anim.cancel();
-    };
-  }, [direction, duration, registerTrack]);
+    if (!el) return;
+    return registerTrack(el);
+  }, [registerTrack]);
 
   return (
     <div className="flex whitespace-nowrap overflow-visible items-center -my-2">
-      <div ref={trackRef} className="flex items-center w-max will-change-transform">
+      <div
+        ref={trackRef}
+        className="flex items-center w-max"
+        style={{
+          animation: `${direction === 'left' ? 'hero-marquee-left' : 'hero-marquee-right'} ${duration}s linear infinite`,
+        }}
+      >
         <div className="flex gap-4 md:gap-16 pr-4 md:pr-16 items-center">
           {items.map((w, i) => (
             <MarqueeWord key={`a-${i}`} word={w} registerWord={registerWord} />
@@ -164,12 +147,25 @@ const MarqueeRow = ({ items, direction, duration, registerTrack, registerWord })
       </div>
     </div>
   );
-};
+});
 
 const Hero = ({ isBootOverlayOpen = false }) => {
   const sectionRef = useRef(null);
   const [isHeroInView, setIsHeroInView] = useState(true);
   const [isDesktopFinePointer, setIsDesktopFinePointer] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  // Track viewport width bucket so mobile renders lighter marquee strips without Safari VRAM spikes
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      setIsCompactViewport(window.innerWidth < 768);
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Track whether Hero is visible so shake/magnet mode stays strictly on the first page
   useEffect(() => {
@@ -211,22 +207,23 @@ const Hero = ({ isBootOverlayOpen = false }) => {
     turnOff,
   } = useMagnetometer({ enabled: magnetEnabledOnHero });
 
-  // Registry of track Web Animations & physics word nodes (mutated without React re-renders)
+  // Registry of CSS marquee track elements & flat word nodes (mutated without React re-renders)
   const tracksRef = useRef(new Set());
   const wordsRef = useRef(new Set());
   const pointerRef = useRef({ active: false, x: 0, y: 0, down: false });
   const magnetModeActiveRef = useRef(false);
   const rafIdRef = useRef(null);
   const lastFrameTsRef = useRef(0);
-  const currentRateRef = useRef(1);
+  const marqueePausedRef = useRef(false);
 
   useEffect(() => {
     magnetModeActiveRef.current = magnetModeActive;
   }, [magnetModeActive]);
 
-  const registerTrack = useCallback((anim) => {
-    tracksRef.current.add(anim);
-    return () => tracksRef.current.delete(anim);
+  const registerTrack = useCallback((el) => {
+    tracksRef.current.add(el);
+    el.style.animationPlayState = marqueePausedRef.current ? 'paused' : 'running';
+    return () => tracksRef.current.delete(el);
   }, []);
 
   const registerWord = useCallback((entry) => {
@@ -245,21 +242,13 @@ const Hero = ({ isBootOverlayOpen = false }) => {
     return () => wordsRef.current.delete(node);
   }, []);
 
-  const applyMarqueeRate = useCallback((targetRate) => {
-    const prevRate = currentRateRef.current;
-    const nextRate = prevRate + (targetRate - prevRate) * 0.14;
-    const settled = Math.abs(nextRate - targetRate) < 0.005 ? targetRate : nextRate;
-    if (Math.abs(settled - prevRate) < 0.0005 && settled === prevRate) return false;
-
-    currentRateRef.current = settled;
-    tracksRef.current.forEach((anim) => {
-      try {
-        anim.playbackRate = settled;
-      } catch {
-        // Ignore stopped animations
-      }
+  const setMarqueePaused = useCallback((paused) => {
+    if (marqueePausedRef.current === paused) return;
+    marqueePausedRef.current = paused;
+    const state = paused ? 'paused' : 'running';
+    tracksRef.current.forEach((el) => {
+      el.style.animationPlayState = state;
     });
-    return settled !== targetRate;
   }, []);
 
   const stepPhysics = useCallback(function tick(now) {
@@ -273,20 +262,20 @@ const Hero = ({ isBootOverlayOpen = false }) => {
     const pointer = pointerRef.current;
     const desktopPulling = !mobileActive && pointer.active;
 
-    // Smoothly pause marquee when physical magnet pulls or user holds desktop surge click
+    // Pause CSS marquee in-place when magnet pulls or user holds desktop surge click
     const shouldFreezeMarquee = mobilePulling || (desktopPulling && pointer.down);
-    const rateStillChanging = applyMarqueeRate(shouldFreezeMarquee ? 0 : 1);
+    setMarqueePaused(shouldFreezeMarquee);
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const isPulling = mobilePulling || desktopPulling;
 
-    // Batch-read DOM rects BEFORE computing/writing transforms to eliminate layout thrashing
+    // Batch-read DOM rects BEFORE writing transforms to avoid layout thrashing
     const measurements = [];
     if (isPulling) {
       wordsRef.current.forEach((w) => {
-        if (!w.physicsEl) return;
-        const rect = w.physicsEl.getBoundingClientRect();
+        if (!w.el) return;
+        const rect = w.el.getBoundingClientRect();
         measurements.push({ w, rect });
       });
     } else {
@@ -299,7 +288,6 @@ const Hero = ({ isBootOverlayOpen = false }) => {
     const stiffness = mobilePulling ? 175 : 210;
     const damping = mobilePulling ? 17 : 20;
 
-    // Compute mobile pole center in screen space for natural cluster gradient
     const planarMag = Math.hypot(mobileForce.x, mobileForce.y);
     const poleX = planarMag >= 0.2 ? vw * (0.5 + mobileForce.x * 0.44) : vw * 0.5;
     const poleY = planarMag >= 0.2 ? vh * (0.42 + mobileForce.y * 0.42) : vh * 0.24;
@@ -310,7 +298,7 @@ const Hero = ({ isBootOverlayOpen = false }) => {
 
     for (let i = 0; i < measurements.length; i++) {
       const { w, rect } = measurements[i];
-      if (!w.physicsEl) continue;
+      if (!w.el) continue;
 
       let tx = 0;
       let ty = 0;
@@ -335,7 +323,6 @@ const Hero = ({ isBootOverlayOpen = false }) => {
             const poleDist = Math.hypot(dxPole, dyPole);
             const normPoleDist = clamp(poleDist / Math.max(vw, vh), 0, 1);
 
-            // Words closer to the magnet pole pull harder, creating magnetic bunching
             const gradientBoost = 0.65 + (1 - normPoleDist) * 0.7;
             const strength = mobileForce.magnitude * w.susceptibility * w.jitter * gradientBoost;
 
@@ -346,7 +333,6 @@ const Hero = ({ isBootOverlayOpen = false }) => {
               ty = dirY * mobileMaxPull * strength;
               targetRot = clamp(dirX * 10 * strength, -12, 12);
             } else {
-              // Z-axis magnet held straight above phone -> swarm toward upper earpiece sensor
               const pull = Math.min(poleDist * 0.65, mobileMaxPull) * strength;
               tx = (dxPole / Math.max(1, poleDist)) * pull;
               ty = (dyPole / Math.max(1, poleDist)) * pull;
@@ -375,7 +361,6 @@ const Hero = ({ isBootOverlayOpen = false }) => {
         }
       }
 
-      // Skip dormant words completely
       const isDormant =
         tx === 0 &&
         ty === 0 &&
@@ -394,13 +379,12 @@ const Hero = ({ isBootOverlayOpen = false }) => {
           w.vy = 0;
           w.rot = 0;
           w.scale = 1;
-          w.physicsEl.style.transform = '';
-          w.physicsEl.style.zIndex = '';
+          w.el.style.transform = `translateY(${w.baseTranslateY})`;
+          w.el.style.zIndex = '';
           w.activeLayer = false;
-          if (w.innerEl && w.lit) {
-            w.innerEl.style.color = '';
-            w.innerEl.style.webkitTextStroke = w.isOutline ? '1.5px rgba(255,255,255,0.7)' : '';
-            w.innerEl.style.textShadow = '';
+          if (w.lit) {
+            w.el.style.color = '';
+            w.el.style.webkitTextStroke = w.isOutline ? '1.5px rgba(255,255,255,0.7)' : '';
             w.lit = false;
           }
         }
@@ -418,35 +402,34 @@ const Hero = ({ isBootOverlayOpen = false }) => {
       w.rot += (targetRot - w.rot) * 0.2;
       w.scale += (targetScale - w.scale) * 0.2;
 
-      w.physicsEl.style.transform = `translate3d(${w.x.toFixed(2)}px, ${w.y.toFixed(2)}px, 0) rotate(${w.rot.toFixed(2)}deg) scale(${w.scale.toFixed(3)})`;
+      // Use 2D transforms only (no translate3d) so iOS WebKit does not allocate GPU backing layers per word
+      w.el.style.transform = `translateY(${w.baseTranslateY}) translate(${w.x.toFixed(1)}px, ${w.y.toFixed(1)}px) rotate(${w.rot.toFixed(1)}deg) scale(${w.scale.toFixed(3)})`;
 
       const wantLayer = Math.hypot(w.x, w.y) > 4 || shouldLight;
       if (wantLayer !== w.activeLayer) {
-        w.physicsEl.style.zIndex = wantLayer ? '40' : '';
+        w.el.style.zIndex = wantLayer ? '40' : '';
         w.activeLayer = wantLayer;
       }
 
-      if (w.innerEl && shouldLight !== w.lit) {
+      if (shouldLight !== w.lit) {
         if (shouldLight) {
-          w.innerEl.style.color = 'var(--theme-white, #ffffff)';
-          w.innerEl.style.webkitTextStroke = '0px transparent';
-          w.innerEl.style.textShadow = '0 0 22px rgba(255,255,255,0.35)';
+          w.el.style.color = 'var(--theme-white, #ffffff)';
+          w.el.style.webkitTextStroke = '0px transparent';
         } else {
-          w.innerEl.style.color = '';
-          w.innerEl.style.webkitTextStroke = w.isOutline ? '1.5px rgba(255,255,255,0.7)' : '';
-          w.innerEl.style.textShadow = '';
+          w.el.style.color = '';
+          w.el.style.webkitTextStroke = w.isOutline ? '1.5px rgba(255,255,255,0.7)' : '';
         }
         w.lit = shouldLight;
       }
     }
 
-    if (mobileActive || pointer.active || anyMoving || rateStillChanging) {
+    if (mobileActive || pointer.active || anyMoving) {
       rafIdRef.current = requestAnimationFrame(tick);
     } else {
       rafIdRef.current = null;
       lastFrameTsRef.current = 0;
     }
-  }, [forceRef, applyMarqueeRate]);
+  }, [forceRef, setMarqueePaused]);
 
   const wakePhysicsLoop = useCallback(() => {
     if (rafIdRef.current == null) {
@@ -532,13 +515,15 @@ const Hero = ({ isBootOverlayOpen = false }) => {
     });
 
     const WORDS_PER_ROW_ON_SCREEN = 9;
+    const wordsPerHalf = isCompactViewport ? 20 : masterItems.length;
 
     for (let i = 0; i < 7; i++) {
       const offset = (masterItems.length - (i * WORDS_PER_ROW_ON_SCREEN)) % masterItems.length;
-      const rowItemsData = [
+      const rotated = [
         ...masterItems.slice(offset),
         ...masterItems.slice(0, offset),
       ];
+      const rowItemsData = rotated.slice(0, wordsPerHalf);
 
       const isCenterRow = i === 3;
       let prevRowSize = null;
@@ -549,15 +534,17 @@ const Hero = ({ isBootOverlayOpen = false }) => {
         return { ...item, size };
       });
 
+      const baseDuration = isCompactViewport ? (Math.random() * 28 + 38) : (Math.random() * 60 + 80);
+
       generatedRows.push({
         id: i,
         items: finalRowItems,
         direction: i % 2 === 0 ? 'left' : 'right',
-        duration: Math.random() * 60 + 80,
+        duration: baseDuration,
       });
     }
     return generatedRows;
-  }, []);
+  }, [isCompactViewport]);
 
   // Build live Bell Message banner details
   const showBellBanner = isHeroInView && (magnetModeActive || notification);
@@ -598,69 +585,68 @@ const Hero = ({ isBootOverlayOpen = false }) => {
               transition={{ type: 'spring', stiffness: 420, damping: 28 }}
               className="w-full max-w-sm pointer-events-auto"
             >
-            <div className="relative overflow-hidden rounded-full bg-[#0a0a0a]/90 backdrop-blur-md border border-white/25 px-4 py-2.5 shadow-[0_0_30px_rgba(255,255,255,0.12)] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="relative w-7 h-7 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white shrink-0">
-                  <BellIcon
-                    ringing={magnetModeActive || notification?.type === 'armed'}
-                    muted={notification?.type === 'off' || notification?.type === 'timeout'}
-                  />
-                  {magnetModeActive && (
-                    <span
-                      className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ${
-                        strongMagnet
-                          ? 'bg-white animate-ping'
-                          : magnetDetected
-                            ? 'bg-white animate-pulse'
-                            : 'bg-white/70'
-                      }`}
+              <div className="relative overflow-hidden rounded-full bg-[#0a0a0a]/95 border border-white/25 px-4 py-2.5 shadow-2xl flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="relative w-7 h-7 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white shrink-0">
+                    <BellIcon
+                      ringing={magnetModeActive || notification?.type === 'armed'}
+                      muted={notification?.type === 'off' || notification?.type === 'timeout'}
                     />
-                  )}
-                </div>
-
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-bold tracking-[0.12em] uppercase text-white truncate">
-                      {bannerTitle}
-                    </span>
                     {magnetModeActive && (
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-white/80 shrink-0">
-                        {strongMagnet ? 'LOCKED' : `${remainingSeconds}s`}
-                      </span>
+                      <span
+                        className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ${
+                          strongMagnet
+                            ? 'bg-white animate-ping'
+                            : magnetDetected
+                              ? 'bg-white animate-pulse'
+                              : 'bg-white/70'
+                        }`}
+                      />
                     )}
                   </div>
-                  <p className="font-mono text-[9px] tracking-[0.06em] text-[#999999] truncate">
-                    {bannerSubtitle}
-                  </p>
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] font-bold tracking-[0.12em] uppercase text-white truncate">
+                        {bannerTitle}
+                      </span>
+                      {magnetModeActive && (
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-white/80 shrink-0">
+                          {strongMagnet ? 'LOCKED' : `${remainingSeconds}s`}
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-mono text-[9px] tracking-[0.06em] text-[#999999] truncate">
+                      {bannerSubtitle}
+                    </p>
+                  </div>
                 </div>
+
+                {magnetModeActive && (
+                  <button
+                    type="button"
+                    onClick={() => turnOff('shake')}
+                    className="font-mono text-[9px] uppercase tracking-[0.15em] text-[#888888] hover:text-white border border-white/15 rounded-full px-2.5 py-1 transition-colors shrink-0"
+                  >
+                    Off
+                  </button>
+                )}
+
+                {magnetModeActive && (
+                  <div
+                    className={`absolute bottom-0 left-0 h-[1.5px] transition-all duration-300 ${
+                      strongMagnet ? 'bg-white animate-pulse w-full' : 'bg-white/60'
+                    }`}
+                    style={
+                      strongMagnet
+                        ? undefined
+                        : { width: `${clamp((remainingSeconds / 60) * 100, 0, 100)}%` }
+                    }
+                  />
+                )}
               </div>
-
-              {magnetModeActive && (
-                <button
-                  type="button"
-                  onClick={() => turnOff('shake')}
-                  className="font-mono text-[9px] uppercase tracking-[0.15em] text-[#888888] hover:text-white border border-white/15 rounded-full px-2.5 py-1 transition-colors shrink-0"
-                >
-                  Off
-                </button>
-              )}
-
-              {/* Countdown progress underline */}
-              {magnetModeActive && (
-                <div
-                  className={`absolute bottom-0 left-0 h-[1.5px] transition-all duration-300 ${
-                    strongMagnet ? 'bg-white animate-pulse w-full' : 'bg-white/60'
-                  }`}
-                  style={
-                    strongMagnet
-                      ? undefined
-                      : { width: `${clamp((remainingSeconds / 60) * 100, 0, 100)}%` }
-                  }
-                />
-              )}
-            </div>
-          </motion.div>
-        )}
+            </motion.div>
+          )}
         </AnimatePresence>
       </div>
 
@@ -676,7 +662,7 @@ const Hero = ({ isBootOverlayOpen = false }) => {
             <button
               type="button"
               onClick={grantPermission}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0a0a0a]/85 backdrop-blur-md border border-white/25 hover:border-white/60 text-white font-mono text-[9px] md:text-[10px] uppercase tracking-[0.15em] shadow-xl transition-all"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0a0a0a]/95 border border-white/25 hover:border-white/60 text-white font-mono text-[9px] md:text-[10px] uppercase tracking-[0.15em] shadow-xl transition-all"
             >
               <MagnetGlyph className="w-3 h-3" />
               <span>
