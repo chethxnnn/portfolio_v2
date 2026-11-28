@@ -90,7 +90,7 @@ const MainContent = ({ data }) => {
             transition={{ duration: 0.5 }}
             className="fade-in-content overflow-x-hidden"
           >
-            <Hero data={data.settings} />
+            <Hero data={data.settings} isBootOverlayOpen={Boolean(activeBoot)} />
             <Education education={data.education} />
             <div id="about">
               <About data={data.about} />
